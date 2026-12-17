@@ -6,7 +6,7 @@ use std::{
 
 const KATWALK_VERSION: &str = "0.0.15";
 const VECTOR_REPOSITORY: &str = "https://github.com/kriskwiatkowski/crypto-test-vectors.git";
-const VECTOR_REVISION: &str = "5435bd2d90b97d26d4a7bb91e106ce8bbc45af5d";
+const VECTOR_REVISION: &str = "77a5b5ebcab627c53300d71b137b4366a216bdae";
 
 fn main() {
     match env::args().nth(1).as_deref() {

@@ -4,7 +4,7 @@
 //! HQC (Hamming Quasi-Cyclic) - Rust Implementation
 //!
 //! This is an educational implementation of the HQC post-quantum key encapsulation mechanism (KEM)
-//! based on the HQC specification from https://pqc-hqc.org/doc/hqc_specifications_2025_08_22.pdf
+//! following the HQC v5.1.1 reference implementation (https://pqc-hqc.org)
 //!
 //! HQC is a code-based cryptosystem that uses quasi-cyclic codes and is a candidate for
 //! NIST post-quantum standardization. It provides three security levels: HQC-128, HQC-192, and HQC-256.
@@ -32,6 +32,3 @@ pub use hqckem::kem::{
     encaps,
     decaps,
 };
-
-#[cfg(test)]
-mod nist_api;

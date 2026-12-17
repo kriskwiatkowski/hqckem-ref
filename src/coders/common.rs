@@ -5,25 +5,25 @@ use crate::common::consts::*;
 // Reed-Solomon Generator Polynomials
 // ============================================================================
 // Generator polynomials g(x) for RS codes used in the concatenated encoding scheme
-// Each polynomial has degree 2*delta (where delta is the error correction capability)
+// Each polynomial has degree 2*t (where t is the error correction capability)
 
 /// Generator polynomial for HQC-128: degree 30, RS(46,16)
 pub(crate) const G_POLY_128: &[u8] = &[
-    89, 69, 153, 116, 176, 117, 111, 75, 73, 233, 242, 233, 65, 210, 21, 139, 103, 173, 67, 118,
-    105, 210, 174, 110, 74, 69, 228, 82, 255, 181, 1,
+    74, 81, 224, 114, 221, 115, 110, 88, 91, 151, 139, 151, 84, 184, 21, 242, 97, 199, 87, 113, 104,
+    184, 197, 111, 89, 81, 156, 71, 128, 217, 1,
 ];
 
 /// Generator polynomial for HQC-192: degree 32, RS(56,24)
 pub(crate) const G_POLY_192: &[u8] = &[
-    45, 216, 239, 24, 253, 104, 27, 40, 107, 50, 163, 210, 227, 134, 224, 158, 119, 13, 158, 1,
-    238, 164, 82, 43, 15, 232, 246, 142, 50, 189, 29, 232, 1,
+    56, 180, 145, 30, 131, 105, 28, 60, 107, 33, 206, 184, 155, 249, 153, 231, 112, 11, 231, 1, 144,
+    201, 71, 62, 8, 150, 142, 246, 33, 214, 26, 150, 1,
 ];
 
 /// Generator polynomial for HQC-256: degree 58, RS(90,32)
 pub(crate) const G_POLY_256: &[u8] = &[
-    49, 167, 49, 39, 200, 121, 124, 91, 240, 63, 148, 71, 150, 123, 87, 101, 32, 215, 159, 71, 201,
-    115, 97, 210, 186, 183, 141, 217, 123, 12, 31, 243, 180, 219, 152, 239, 99, 141, 4, 246, 191,
-    144, 8, 232, 47, 27, 141, 178, 130, 64, 124, 47, 39, 188, 216, 48, 199, 187, 1,
+    35, 203, 35, 52, 165, 121, 125, 73, 136, 42, 235, 82, 232, 122, 67, 98, 51, 188, 230, 82, 164,
+    117, 103, 184, 209, 218, 244, 181, 122, 10, 25, 138, 216, 182, 225, 145, 100, 244, 5, 142, 213,
+    238, 15, 150, 59, 28, 244, 222, 252, 85, 125, 59, 52, 215, 180, 34, 173, 208, 1,
 ];
 
 // ============================================================================
@@ -49,8 +49,8 @@ pub(crate) fn code_encode(
 
 /// Decode n1*n2-bit codeword to k-byte message using concatenated code.
 /// First applies RM decoding, then RS decoding.
-pub(crate) fn code_decode(out: &mut [u8], em: &[u64], n1: usize, n2: usize, k: usize, delta: usize) {
+pub(crate) fn code_decode(out: &mut [u8], em: &[u64], n1: usize, n2: usize, k: usize, t: usize) {
     let mut rs_cdw: [u8; MAX_N1] = [0u8; MAX_N1];
     rm_decode(&mut rs_cdw, em, n1, n2);
-    rs_decode(out, &rs_cdw, n1, k, delta);
+    rs_decode(out, &rs_cdw, n1, k, t);
 }

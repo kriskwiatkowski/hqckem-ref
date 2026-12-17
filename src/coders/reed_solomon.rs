@@ -2,15 +2,15 @@ use crate::common::consts::*;
 use crate::field::*;
 
 // ============================================================================
-// Reed-Solomon Code RS(n1, k, 2*delta)
+// Reed-Solomon Code RS(n1, k, 2*t)
 // ============================================================================
 // Systematic Reed-Solomon code over GF(256) used as the outer code.
-// Can correct up to delta symbol errors.
+// Can correct up to t symbol errors.
 
 /// Compute syndromes for RS decoding.
-/// Syndrome s_i = sum_j cdw[j] * alpha^{(i+1)*j} for i=0..2*delta-1.
-fn compute_syndromes(out: &mut [u16], cdw: &[u8], n1: usize, delta: usize)  {
-    for i in 0..(2 * delta) {
+/// Syndrome s_i = sum_j cdw[j] * alpha^{(i+1)*j} for i=0..2*t-1.
+fn compute_syndromes(out: &mut [u16], cdw: &[u8], n1: usize, t: usize) {
+    for i in 0..(2 * t) {
         let mut si = cdw[0] as u16;
         for j in 1..n1 {
             let exp = ((i + 1) * j) % 255;
@@ -20,170 +20,215 @@ fn compute_syndromes(out: &mut [u16], cdw: &[u8], n1: usize, delta: usize)  {
     }
 }
 
+/// Constant-time nonzero mask: 0xFFFF if x != 0, else 0x0000.
+#[inline(always)]
+fn make_nonzero_mask(x: u16) -> u16 {
+    0u16.wrapping_sub((x | x.wrapping_neg()) >> 15)
+}
+
+/// Constant-time zero test for an 8-bit value: returns 1 if x == 0, else 0.
+#[inline(always)]
+fn is_zero(x: u8) -> u8 {
+    let t = (x as u16) | (x as u16).wrapping_neg();
+    (((t >> 8) ^ 1) & 1) as u8
+}
+
+/// Powers of a message-position evaluation point.
+/// `out[j-1] = beta^j` for j = 1..=t, where beta = alpha^{e_beta}.
+#[inline(always)]
+fn beta_inv_powers(out: &mut [u16], e_beta: usize, t: usize) {
+    for j in 1..=t {
+        out[j - 1] = GF_EXP[(e_beta * j) % 255];
+    }
+}
+
+/// Exponent of the evaluation point used for message symbol `i`.
+/// Message symbol `i` sits at codeword position `i + n1 - k`, so the Chien
+/// search evaluates sigma at alpha^{-(i + n1 - k)}.
+#[inline(always)]
+fn eval_exponent(i: usize, n1: usize, k: usize) -> usize {
+    (255 - (i + n1 - k)) % 255
+}
+
+/// Evaluate a t-capped polynomial at a point using precomputed powers.
+/// out = poly[0] ^ sum_{j=1..t} poly[j] * beta^j
+fn evaluate_poly_at_powers(poly: &[u16], beta_pows: &[u16], t: usize) -> u16 {
+    let mut out = poly[0];
+    for j in 1..=t {
+        out ^= gf_mul(poly[j], beta_pows[j - 1]);
+    }
+    out
+}
+
 /// Berlekamp-Massey algorithm: compute the error-locator polynomial sigma(X).
-/// Returns the degree of sigma. Uses constant-time operations to avoid timing leaks.
-fn compute_elp(sigma: &mut [u16], syndromes: &[u16], delta: usize) -> u16 {
+/// Uses constant-time operations to avoid timing leaks.
+fn compute_error_locator_polynomial(sigma: &mut [u16], syndrome: &[u16], t: usize) {
     let mut deg_sigma: u16 = 0;
-    let mut deg_sigma_p: u16 = 0;
-    let mut deg_sigma_copy: u16;
-    let mut pp: u16 = u16::MAX; // represents -1
-    let mut d_p: u16 = 1;
-    let mut d: u16 = syndromes[0];
-    let mut sigma_copy: [u16; MAX_DELTA + 1] = [0u16; MAX_DELTA + 1];
-    let mut x_sigma_p: [u16; MAX_DELTA + 1] = [0u16; MAX_DELTA + 1];
+    let mut sigma_mu: [u16; MAX_T + 1] = [0u16; MAX_T + 1];
+    let mut x_sigma_rho: [u16; MAX_T + 1] = [0u16; MAX_T + 1];
+    let mut deg_sigma_rho: u16 = 0;
+    let mut rho: u16 = u16::MAX; // represents -1
+    let mut d_rho: u16 = 1;
+    let mut d_mu: u16 = syndrome[0];
 
     sigma[0] = 1;
-    x_sigma_p[1] = 1;
+    x_sigma_rho[1] = 1;
 
-    for mu in 0u16..(2 * delta as u16) {
-        sigma_copy[..delta].copy_from_slice(&sigma[..delta]);
-        deg_sigma_copy = deg_sigma;
+    for mu in 0..(2 * t) {
+        // 0xFFFF if d_mu != 0
+        let d_nonzero_mask = make_nonzero_mask(d_mu);
 
-        let dd = gf_mul(d, gf_inverse(d_p));
-        let upper = (mu + 1).min(delta as u16);
+        sigma_mu[..=t].copy_from_slice(&sigma[..=t]);
+        let deg_sigma_mu = deg_sigma;
+
+        let d_mu_over_d_rho = gf_mul(d_mu, gf_inverse(d_rho));
+        let upper = core::cmp::min(mu + 1, t);
         for i in 1..=upper {
-            sigma[i as usize] ^= gf_mul(dd, x_sigma_p[i as usize]);
+            sigma[i] ^= gf_mul(d_mu_over_d_rho, x_sigma_rho[i]);
         }
 
-        let deg_x = mu.wrapping_sub(pp);
-        let deg_x_sig_p = deg_x.wrapping_add(deg_sigma_p);
+        let deg_x_sigma_rho = (mu as u16).wrapping_sub(rho).wrapping_add(deg_sigma_rho);
+        // 0xFFFF if deg_sigma_mu < deg_x_sigma_rho
+        let deg_would_grow_mask = 0u16.wrapping_sub(deg_sigma_mu.wrapping_sub(deg_x_sigma_rho) >> 15);
+        let promote_mask = d_nonzero_mask & deg_would_grow_mask;
 
-        // mask1 = 0xffff if d != 0
-        let mask1 = 0u16.wrapping_sub(0u16.wrapping_sub(d) >> 15);
-        // mask2 = 0xffff if deg_x_sig_p > deg_sigma
-        let mask2 = 0u16.wrapping_sub(deg_sigma.wrapping_sub(deg_x_sig_p) >> 15);
-        let mask12 = mask1 & mask2;
+        deg_sigma ^= promote_mask & (deg_x_sigma_rho ^ deg_sigma);
 
-        deg_sigma ^= mask12 & (deg_x_sig_p ^ deg_sigma);
-
-        if mu == (2 * delta as u16 - 1) {
-            break;
+        for i in (1..=t).rev() {
+            x_sigma_rho[i] = (promote_mask & sigma_mu[i - 1]) ^ (!promote_mask & x_sigma_rho[i - 1]);
         }
+        deg_sigma_rho ^= promote_mask & (deg_sigma_mu ^ deg_sigma_rho);
+        rho ^= promote_mask & ((mu as u16) ^ rho);
+        d_rho ^= promote_mask & (d_mu ^ d_rho);
 
-        pp ^= mask12 & (mu ^ pp);
-        d_p ^= mask12 & (d ^ d_p);
-        for i in (1..=(delta as u16)).rev() {
-            x_sigma_p[i as usize] =
-                (mask12 & sigma_copy[(i - 1) as usize]) ^ (!mask12 & x_sigma_p[(i - 1) as usize]);
-        }
-        deg_sigma_p ^= mask12 & (deg_sigma_copy ^ deg_sigma_p);
-        d = syndromes[(mu + 1) as usize];
-        for i in 1..=upper {
-            d ^= gf_mul(sigma[i as usize], syndromes[(mu + 1 - i) as usize]);
-        }
-    }
-    deg_sigma
-}
-
-/// Chien search: find error positions by evaluating sigma at all field elements.
-/// Sets error[i]=1 if alpha^i is a root of sigma(X) (i.e., position i has an error).
-fn compute_roots(error: &mut [u8], sigma: &[u16], n1: usize) {
-    for i in 0..n1 {
-        // Evaluate sigma at alpha^{-i} (the root for error at position i).
-        // alpha^{-0} = 1 = GF_EXP[0], alpha^{-i} = alpha^{255-i} = GF_EXP[255-i] for i>0.
-        let eval = if i == 0 { GF_EXP[0] } else { GF_EXP[255 - i] };
-        let mut val = sigma[0];
-        let mut xp: u16 = 1;
-        for &s in &sigma[1..] {
-            xp = gf_mul(xp, eval);
-            val ^= gf_mul(s, xp);
-        }
-        if val == 0 {
-            error[i] = 1;
+        if mu + 1 < 2 * t {
+            d_mu = syndrome[mu + 1];
+            for i in 1..=upper {
+                d_mu ^= gf_mul(sigma[i], syndrome[mu + 1 - i]);
+            }
         }
     }
 }
 
-/// Compute the error-evaluator polynomial z(X) used in Forney's algorithm.
-fn compute_z_poly(z: &mut [u16], sigma: &[u16], degree: u16, syndromes: &[u16], delta: usize) {
+/// Chien search restricted to the message positions.
+/// Sets error_positions[i]=1 when the evaluation point of message symbol i is a
+/// root of sigma(X), i.e. that symbol is in error.
+fn compute_error_positions(
+    error_positions: &mut [u8],
+    sigma: &[u16],
+    n1: usize,
+    k: usize,
+    t: usize,
+) {
+    let mut beta_pows: [u16; MAX_T] = [0u16; MAX_T];
+    for i in 0..k {
+        beta_inv_powers(&mut beta_pows, eval_exponent(i, n1, k), t);
+        let val = evaluate_poly_at_powers(sigma, &beta_pows, t);
+        error_positions[i] = is_zero((val & 0xFF) as u8);
+    }
+}
+
+/// Constant-time batch inversion in GF(256).
+/// Inverts all k elements with a single field inversion. Zero inputs are
+/// mapped to 1 so that 0 is never inverted.
+fn batch_inverse(inv: &mut [u8], a: &[u8], k: usize) {
+    let mut prefix: [u8; MAX_K] = [0u8; MAX_K];
+    let mut acc: u8 = 1;
+
+    for i in 0..k {
+        let safe_a = a[i] | is_zero(a[i]);
+        prefix[i] = acc;
+        acc = gf_mul(acc as u16, safe_a as u16) as u8;
+    }
+
+    let inv_all = gf_inverse(acc as u16) as u8;
+    let mut suffix: u8 = 1;
+    for i in (0..k).rev() {
+        let safe_a = a[i] | is_zero(a[i]);
+        let prod_except_i = gf_mul(prefix[i] as u16, suffix as u16) as u8;
+        inv[i] = gf_mul(prod_except_i as u16, inv_all as u16) as u8;
+        suffix = gf_mul(suffix as u16, safe_a as u16) as u8;
+    }
+}
+
+/// Compute error values on the message positions (Forney) and write out the
+/// corrected message.
+///
+/// 1) Build the auxiliary polynomial z(X) from the syndromes and sigma.
+/// 2) Form the odd part of sigma (its formal derivative in GF(256)).
+/// 3) Evaluate z and sigma_odd at every message point.
+/// 4) message[i] = cdw[i + n1 - k] ^ z(beta)/sigma_odd(beta) at flagged positions.
+fn correct_errors(
+    message: &mut [u8],
+    cdw: &[u8],
+    syndromes: &[u16],
+    sigma: &[u16],
+    error_positions: &[u8],
+    n1: usize,
+    k: usize,
+    t: usize,
+) {
+    let mut z: [u16; MAX_T + 1] = [0u16; MAX_T + 1];
     z[0] = 1;
-    for i in 1..=(delta) {
-        let mask = 0u16.wrapping_sub((i as u16).wrapping_sub(degree).wrapping_sub(1) >> 15);
-        z[i] = mask & sigma[i];
-    }
-    z[1] ^= syndromes[0];
-    for i in 2..=(delta) {
-        let mask = 0u16.wrapping_sub((i as u16).wrapping_sub(degree).wrapping_sub(1) >> 15);
-        z[i] ^= mask & syndromes[i - 1];
-        for j in 1..i {
-            z[i] ^= mask & gf_mul(sigma[j], syndromes[i - j - 1]);
+    for i in 0..t {
+        z[i + 1] = syndromes[i];
+        for j in 0..i {
+            z[i + 1] ^= gf_mul(sigma[j + 1], syndromes[i - 1 - j]);
         }
-    }
-}
-
-/// Forney algorithm: compute error values at known error positions.
-/// Given error-locator and error-evaluator polynomials, compute the magnitude
-/// of the error at each position.
-fn compute_error_values(ev: &mut [u16], z: &[u16], error: &[u8], n1: usize, delta: usize) {
-    let mut delta_counter: u16 = 0;
-    let mut beta_j: [u16; MAX_DELTA] = [0u16; MAX_DELTA];
-    let mut e_j: [u16; MAX_DELTA] = [0u16; MAX_DELTA];
-
-    // Collect beta_j = alpha^i for each error position i.
-    for i in 0..n1 {
-        let mask1 = 0u16.wrapping_sub(0u16.wrapping_sub(error[i] as u16) >> 15);
-        let mut found: u16 = 0;
-        for j in 0..delta {
-            let diff = (j as i32) ^ (delta_counter as i32);
-            let mask2 = !(((-diff) >> 31) as u16);
-            beta_j[j] = beta_j[j].wrapping_add(mask1 & mask2 & GF_EXP[i]);
-            found = found.wrapping_add(mask1 & mask2 & 1);
-        }
-        delta_counter = delta_counter.wrapping_add(found);
-    }
-    let delta_real = delta_counter;
-
-    // Compute error values via Forney algorithm.
-    for i in 0..delta {
-        let mut tmp1: u16 = 1;
-        let mut tmp2: u16 = 1;
-        let inv = gf_inverse(beta_j[i]);
-        let mut inv_pow: u16 = 1;
-        for j in 1..=delta {
-            inv_pow = gf_mul(inv_pow, inv);
-            tmp1 ^= gf_mul(inv_pow, z[j]);
-        }
-        for k in 1..delta {
-            tmp2 = gf_mul(tmp2, 1 ^ gf_mul(inv, beta_j[(i + k) % delta]));
-        }
-        let mask1 = ((i as i32 - delta_real as i32) >> 15) as u16;
-        e_j[i] = mask1 & gf_mul(tmp1, gf_inverse(tmp2));
+        z[i + 1] ^= sigma[i + 1];
     }
 
-    // Place e_j values at error positions.
-    let mut delta_counter: u16 = 0;
-    for i in 0..n1 {
-        let mask1 = 0u16.wrapping_sub(0u16.wrapping_sub(error[i] as u16) >> 15);
-        let mut found: u16 = 0;
-        for j in 0..delta {
-            let diff = (j as i32) ^ (delta_counter as i32);
-            let mask2 = !(((-diff) >> 31) as u16);
-            ev[i] = ev[i].wrapping_add(mask1 & mask2 & e_j[j]);
-            found = found.wrapping_add(mask1 & mask2 & 1);
-        }
-        delta_counter = delta_counter.wrapping_add(found);
+    let mut sigma_odd: [u16; MAX_T + 1] = [0u16; MAX_T + 1];
+    let mut i = 1;
+    while i <= t {
+        sigma_odd[i] = sigma[i];
+        i += 2;
+    }
+
+    let mut numerator: [u8; MAX_K] = [0u8; MAX_K];
+    let mut denominator: [u8; MAX_K] = [0u8; MAX_K];
+    let mut beta_pows: [u16; MAX_T] = [0u16; MAX_T];
+    for i in 0..k {
+        beta_inv_powers(&mut beta_pows, eval_exponent(i, n1, k), t);
+        numerator[i] = evaluate_poly_at_powers(&z, &beta_pows, t) as u8;
+        denominator[i] = evaluate_poly_at_powers(&sigma_odd, &beta_pows, t) as u8;
+    }
+
+    let mut inverse_denominator: [u8; MAX_K] = [0u8; MAX_K];
+    batch_inverse(&mut inverse_denominator, &denominator, k);
+
+    for i in 0..k {
+        let has_error = make_nonzero_mask(error_positions[i] as u16);
+        let den_nonzero = make_nonzero_mask(denominator[i] as u16);
+        let valid = has_error & den_nonzero;
+
+        let mag = gf_mul(numerator[i] as u16, inverse_denominator[i] as u16);
+        let corr = (valid & mag) as u8;
+        message[i] = cdw[i + (n1 - k)] ^ corr;
     }
 }
 
 /// RS decoding: decode an n1-symbol codeword to extract the k-byte message.
-/// Uses syndrome computation, Berlekamp-Massey, Chien search, and Forney algorithm.
-pub(crate) fn rs_decode(cdw_k: &mut [u8], cdw_in: &[u8], n1: usize, k: usize, delta: usize) {
-    let mut syndromes = [0u16; 2 * MAX_DELTA];
-    let mut z: [u16; MAX_DELTA + 1] = [0u16; MAX_DELTA + 1];
-    let mut ev: [u16; MAX_N1] = [0u16; MAX_N1];
-    let mut sigma: [u16; 32] = [0u16; 32];
-    let mut error: [u8; 256] = [0u8; 256];
+/// Uses syndrome computation, Berlekamp-Massey, Chien search over the message
+/// positions, and the Forney algorithm.
+pub(crate) fn rs_decode(cdw_k: &mut [u8], cdw_in: &[u8], n1: usize, k: usize, t: usize) {
+    let mut syndromes: [u16; 2 * MAX_T] = [0u16; 2 * MAX_T];
+    let mut sigma: [u16; MAX_T + 1] = [0u16; MAX_T + 1];
+    let mut error_positions: [u8; MAX_K] = [0u8; MAX_K];
 
-    compute_syndromes(&mut syndromes, &cdw_in, n1, delta);
-    let deg = compute_elp(&mut sigma, &syndromes, delta);
-    compute_roots(&mut error, &sigma, n1);
-    compute_z_poly(&mut z, &sigma, deg, &syndromes, delta);
-    compute_error_values(&mut ev, &z, &error, n1, delta);
-
-    let nm_k: usize = n1 - k;
-    for i in nm_k..nm_k + k {
-        cdw_k[i - nm_k] = cdw_in[i] ^ (ev[i] as u8);
-    }
+    compute_syndromes(&mut syndromes, cdw_in, n1, t);
+    compute_error_locator_polynomial(&mut sigma, &syndromes, t);
+    compute_error_positions(&mut error_positions, &sigma, n1, k, t);
+    correct_errors(
+        cdw_k,
+        cdw_in,
+        &syndromes,
+        &sigma,
+        &error_positions,
+        n1,
+        k,
+        t,
+    );
 }
 
 /// Encode a k-byte message into an n1-symbol RS codeword in systematic form.

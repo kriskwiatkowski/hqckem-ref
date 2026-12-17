@@ -92,7 +92,6 @@ pub(super) fn pke_encrypt(
     n1n2_size_64: usize,
     g_poly: &[u8],
 ) {
-    assert!(omega_e == omega_r);
 
     let mut xof = xof_reader(theta);
 
@@ -104,7 +103,7 @@ pub(super) fn pke_encrypt(
     let mut r2: [u64; MAX_N64] = [0u64; MAX_N64];
     let mut e: [u64; MAX_N64] = [0u64; MAX_N64];
     sample_fixed_weight2(&mut r2, &mut xof, n,  omega_r);
-    sample_fixed_weight2(&mut e, &mut xof, n,  omega_r);
+    sample_fixed_weight2(&mut e, &mut xof, n,  omega_e);
     sample_fixed_weight2(&mut r1, &mut xof, n,  omega_r);
 
     let mut r2h = [0u64; MAX_N64];
@@ -141,7 +140,7 @@ pub(super) fn pke_decrypt(
     n1: usize,
     n2: usize,
     k: usize,
-    delta: usize,
+    t: usize,
     omega: usize,
     n_mu: u64,
     threshold: u32,
@@ -161,5 +160,5 @@ pub(super) fn pke_decrypt(
     let mut tmp2 = [0u64; MAX_N1N2_64];
     add(&mut tmp2, v, &tmp[..n1n2_size_64], n1n2_size_64);
 
-    code_decode(out, &mut tmp2, n1, n2, k, delta);
+    code_decode(out, &mut tmp2, n1, n2, k, t);
 }

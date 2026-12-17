@@ -10,8 +10,6 @@ use crate::common::Xof;
 // ============================================================================
 // Per HQC spec, different hash function calls are separated by domain bytes
 
-/// Domain separator for XOF (SHAKE256): seed || 0x01
-const XOF_DOMAIN: u8 = 1;
 /// Domain separator for Hash_I (SHA3-512): seed || 0x02
 const HASH_I_DOMAIN: u8 = 2;
 /// Domain separator for Hash_H (SHA3-256): ek || 0x01
@@ -27,13 +25,25 @@ const HASH_J_DOMAIN: u8 = 3;
 // Per HQC specification, these functions are used for key derivation and
 // random sampling, with domain separation to ensure independent outputs
 
-/// XOF (Extendable Output Function): SHAKE256(seed || 0x01)
+/// XOF (Extendable Output Function): SHAKE256(seed)
 /// Used for expanding seeds into random vectors and fixed-weight samples.
 pub(crate) fn xof_reader(seed: &[u8]) -> impl Xof {
     use sha3::digest::Update;
     let mut h = Shake256::default();
     Update::update(&mut h, seed);
-    Update::update(&mut h, &[XOF_DOMAIN]);
+    h.finalize_xof()
+}
+
+/// XOF with domain separation: SHAKE256(seed || domain_separator)
+///
+/// Used by KEM key generation and decapsulation to expand the master seed,
+/// with the Reed-Solomon dimension k as the domain separator, so that a seed
+/// reused across parameter sets yields unrelated keys.
+pub(crate) fn xof_reader_dom_sep(seed: &[u8], domain_separator: u8) -> impl Xof {
+    use sha3::digest::Update;
+    let mut h = Shake256::default();
+    Update::update(&mut h, seed);
+    Update::update(&mut h, &[domain_separator]);
     h.finalize_xof()
 }
 

@@ -24,7 +24,7 @@ fn benchmark_keygen<M: Measurement>(c: &mut Criterion<M>) {
             &param,
             |b, param| {
                 let mut pk = vec![0u8; 7237];
-                let mut sk = vec![0u8; 7333];
+                let mut sk = vec![0u8; 32];
                 b.iter(|| {
                     keygen(param, &seed, &mut pk, &mut sk)
                 });
@@ -46,7 +46,7 @@ fn benchmark_encaps<M: Measurement>(c: &mut Criterion<M>) {
     for param_name in PARAMETER_SETS.iter() {
         let p = HqcParams::new(param_name).unwrap();
         let mut pk = vec![0u8; 7237];
-        let mut sk = vec![0u8; 7333];
+        let mut sk = vec![0u8; 32];
         keygen(&p, &seed_keygen, &mut pk, &mut sk);
 
         group.bench_with_input(
@@ -76,7 +76,7 @@ fn benchmark_decaps<M: Measurement>(c: &mut Criterion<M>) {
     for param_name in PARAMETER_SETS.iter() {
         let p = HqcParams::new(param_name).unwrap();
         let mut pk = vec![0u8; 7237];
-        let mut sk = vec![0u8; 7333];
+        let mut sk = vec![0u8; 32];
         let mut ct = vec![0u8; 14_421];
         let mut ss1: Vec<u8> = vec![0u8; 32];
         let seed_encaps = vec![0u8; 48];

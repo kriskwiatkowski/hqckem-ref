@@ -1,6 +1,6 @@
 [package]
 name = "hqckem-ref"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2021"
 authors = ["Kris Kwiatkowski"]
 description = "Hamming Quasi-Cyclic (HQC) - Post-Quantum Key Encapsulation Mechanism"
@@ -16,19 +16,18 @@ resolver = "2"
 [dependencies]
 sha3 = { version = "0.10", default-features = false }
 katwalk = { version = "0.0.15", optional = true }
+aes_ctr_drbg = { version = "0.0.2", optional = true }
 
 [dev-dependencies]
-rand_core = { version = "0.6", default-features = false }
-rand = "0.8"
 hex = "0.4"
-aes = "0.8"
+aes_ctr_drbg = "0.0.2"
 criterion = "=0.8.2"
 criterion-cycles-per-byte = "0.8.0"
 
 [features]
 default = ["std"]
 std = []
-katwalk-bin = ["dep:katwalk"]
+katwalk-bin = ["dep:katwalk", "dep:aes_ctr_drbg"]
 
 [lib]
 name = "hqc"

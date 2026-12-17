@@ -45,7 +45,7 @@ jobs:
         run: cargo test --verbose
 
       - name: Run KAT tests
-        run: cargo test kat_vectors -- --nocapture
+        run: cargo test --test kat -- --nocapture
 
   #      - name: Check formatting
   #        run: cargo fmt -- --check
