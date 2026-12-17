@@ -19,8 +19,6 @@ katwalk = { version = "0.0.15", optional = true }
 aes_ctr_drbg = { version = "0.0.2", optional = true }
 
 [dev-dependencies]
-hex = "0.4"
-aes_ctr_drbg = "0.0.2"
 criterion = "=0.8.2"
 criterion-cycles-per-byte = "0.8.0"
 

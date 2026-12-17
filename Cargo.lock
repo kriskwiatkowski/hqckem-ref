@@ -771,7 +771,6 @@ dependencies = [
  "aes_ctr_drbg",
  "criterion",
  "criterion-cycles-per-byte",
- "hex",
  "katwalk",
  "sha3",
 ]

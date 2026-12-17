@@ -8,12 +8,15 @@ v5.1.0.
 
 ## Testing
 
-`cargo test` validates against a vendored subset of the reference KAT vectors
-under `test/kat/vectors`. To run the full 100-vector files instead:
+KAT validation runs through [katwalk](https://github.com/kriskwiatkowski/katwalk)
+against the ACVP vectors:
 
 ```sh
-HQC_KAT_DIR=/path/to/hqc-ref/kats/ref cargo test --release
+cargo xtask kat
 ```
+
+This builds the `hqckem_wrapper` ACVP module wrapper and drives it over the
+`keyGen` and `encapDecap` vector sets.
 
 ## Security
 
